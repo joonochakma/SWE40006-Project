@@ -22,42 +22,51 @@ jobs:
     runs-on: ubuntu-latest
     
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7.0.1
     
     - name: Setup Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@v7.2.0
       with:
-        node-version: '18'
+        node-version: '24'
         cache: 'npm'
         cache-dependency-path: Frontend/my-frontend/package-lock.json
     
     - name: Install dependencies
       run: |
         cd Frontend/my-frontend
-        npm install --legacy-peer-deps
+        npm ci --legacy-peer-deps
     
     - name: Run ESLint
       run: |
         cd Frontend/my-frontend
         npm run lint
     
-    - uses: "kanga333/variable-mapper@master"
-      with:
-        key: "${{ github.event.inputs.environment || 'development' }}"
-        map: |
-          {
-            "testing": {
-              "MEDIA_BUCKET": "${{ secrets.TEST_MEDIA_BUCKET_NAME }}"
-            },
-            "production": {
-              "MEDIA_BUCKET": "${{ secrets.PROD_MEDIA_BUCKET_NAME }}"
-            },
-            "development": {
-              "MEDIA_BUCKET": "${{ secrets.BUILD_MEDIA_BUCKET_NAME }}"
-            }
-          }
-    
+    # PR builds only validate compilation. Never pass media credentials or
+    # produce a deployment artifact for an unmerged branch.
+    - name: Build application (PR validation)
+      if: github.event_name == 'pull_request'
+      run: |
+        cd Frontend/my-frontend
+        npm run build
+
+    - name: Select media bucket (main/develop only)
+      if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+      env:
+        TARGET_ENV: ${{ github.event.inputs.environment || 'development' }}
+        TEST_BUCKET: ${{ secrets.TEST_MEDIA_BUCKET_NAME }}
+        PROD_BUCKET: ${{ secrets.PROD_MEDIA_BUCKET_NAME }}
+        DEV_BUCKET: ${{ secrets.BUILD_MEDIA_BUCKET_NAME }}
+      run: |
+        case "$TARGET_ENV" in
+          testing) bucket="$TEST_BUCKET" ;;
+          production) bucket="$PROD_BUCKET" ;;
+          development) bucket="$DEV_BUCKET" ;;
+          *) echo "Unsupported environment" >&2; exit 1 ;;
+        esac
+        printf 'MEDIA_BUCKET=%s\n' "$bucket" >> "$GITHUB_ENV"
+
     - name: Build application
+      if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
       run: |
         cd Frontend/my-frontend
         npm run build
@@ -67,7 +76,8 @@ jobs:
         VITE_S3_BUCKET_NAME: ${{ env.MEDIA_BUCKET }}
     
     - name: Upload build artifacts
-      uses: actions/upload-artifact@v4
+      if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+      uses: actions/upload-artifact@v7.0.2
       with:
         name: build-files
         path: Frontend/my-frontend/dist/ 
