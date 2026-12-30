@@ -6,83 +6,37 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
-    inputs:
-      environment:
-        description: 'Target environment'
-        required: true
-        type: choice
-        options:
-        - testing
-        - production
-        - development
-        default: development
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    
     steps:
-    - uses: actions/checkout@v7.0.1
-    
-    - name: Setup Node.js
-      uses: actions/setup-node@v7.2.0
-      with:
-        node-version: '24'
-        cache: 'npm'
-        cache-dependency-path: Frontend/my-frontend/package-lock.json
-    
-    - name: Install dependencies
-      run: |
-        cd Frontend/my-frontend
-        npm ci --legacy-peer-deps
-    
-    - name: Run ESLint
-      run: |
-        cd Frontend/my-frontend
-        npm run lint
-    
-    # PR builds only validate compilation. Never pass media credentials or
-    # produce a deployment artifact for an unmerged branch.
-    - name: Build application (PR validation)
-      if: github.event_name == 'pull_request'
-      run: |
-        cd Frontend/my-frontend
-        npm run build
+      - uses: actions/checkout@v7.0.1
 
-    - name: Select media bucket (main/develop only)
-      if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
-      env:
-        TARGET_ENV: ${{ github.event.inputs.environment || 'development' }}
-        TEST_BUCKET: ${{ secrets.TEST_MEDIA_BUCKET_NAME }}
-        PROD_BUCKET: ${{ secrets.PROD_MEDIA_BUCKET_NAME }}
-        DEV_BUCKET: ${{ secrets.BUILD_MEDIA_BUCKET_NAME }}
-      run: |
-        case "$TARGET_ENV" in
-          testing) bucket="$TEST_BUCKET" ;;
-          production) bucket="$PROD_BUCKET" ;;
-          development) bucket="$DEV_BUCKET" ;;
-          *) echo "Unsupported environment" >&2; exit 1 ;;
-        esac
-        printf 'MEDIA_BUCKET=%s\n' "$bucket" >> "$GITHUB_ENV"
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: Frontend/my-frontend/package-lock.json
 
-    - name: Build application
-      if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
-      run: |
-        cd Frontend/my-frontend
-        npm run build
-      env:
-        VITE_AWS_ACCESS_KEY_ID: ${{ secrets.MEDIA_AWS_ACCESS_KEY_ID }}
-        VITE_AWS_SECRET_ACCESS_KEY: ${{ secrets.MEDIA_AWS_SECRET_ACCESS_KEY }}
-        VITE_S3_BUCKET_NAME: ${{ env.MEDIA_BUCKET }}
-    
-    - name: Upload build artifacts
-      if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
-      uses: actions/upload-artifact@v7.0.2
-      with:
-        name: build-files
-        path: Frontend/my-frontend/dist/ 
-    
-    - name: Print Run ID
-      run: echo "The workflow run ID is ${{ github.run_id }}"
-    
-        
+      - name: Install dependencies
+        working-directory: Frontend/my-frontend
+        run: npm ci --legacy-peer-deps
+
+      - name: Run ESLint
+        working-directory: Frontend/my-frontend
+        run: npm run lint
+
+      - name: Verify upload quarantine
+        working-directory: Frontend/my-frontend
+        run: node --test tests/upload-quarantine.mjs
+
+      # All refs use the same credential-free compile. No deployable artifact
+      # is emitted until the authenticated upload design has been reviewed.
+      - name: Build application (validation only)
+        working-directory: Frontend/my-frontend
+        run: npm run build
